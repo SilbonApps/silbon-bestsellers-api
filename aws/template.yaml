@@ -1,0 +1,289 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  silbon-bestsellers-api: API web en App Runner (imagen de ECR) y snapshot de
+  bestsellers como tarea programada de ECS Fargate con la misma imagen.
+
+Parameters:
+  ImageTag:
+    Type: String
+    Default: latest
+  EcrRepositoryName:
+    Type: String
+    Default: silbon-bestsellers-api
+  SecretsPrefix:
+    Type: String
+    Default: /silbon/bestsellers
+    Description: Prefijo en SSM Parameter Store (sin barra final)
+  ShopifyShopDomain:
+    Type: String
+    Default: silbon-store.myshopify.com
+  InventoryShopDomain:
+    Type: String
+    Default: silbon-store.myshopify.com
+  BestsellersTtl:
+    Type: String
+    Default: "3600"
+  WarmupOnStart:
+    Type: String
+    Default: "1"
+  CorsExtraOrigins:
+    Type: String
+    Default: ""
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Subredes publicas para la tarea del snapshot
+  SnapshotSchedule:
+    Type: String
+    Default: cron(0 7 ? * MON,THU *)
+    Description: Igual que el cron de Render (UTC)
+  SnapshotScheduleState:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+
+Resources:
+  # ---------------------------------------------------------------- App Runner
+  AppRunnerAccessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: build.apprunner.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess
+
+  AppRunnerInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: tasks.apprunner.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: secretos
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ssm:GetParameters, ssm:GetParameter]
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/*"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+
+  AutoScaling:
+    Type: AWS::AppRunner::AutoScalingConfiguration
+    Properties:
+      AutoScalingConfigurationName: !Sub "${AWS::StackName}-scaling"
+      MinSize: 1
+      MaxSize: 2
+      MaxConcurrency: 100
+
+  Service:
+    Type: AWS::AppRunner::Service
+    Properties:
+      ServiceName: !Ref AWS::StackName
+      AutoScalingConfigurationArn: !GetAtt AutoScaling.AutoScalingConfigurationArn
+      SourceConfiguration:
+        AutoDeploymentsEnabled: false
+        AuthenticationConfiguration:
+          AccessRoleArn: !GetAtt AppRunnerAccessRole.Arn
+        ImageRepository:
+          ImageRepositoryType: ECR
+          ImageIdentifier: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${EcrRepositoryName}:${ImageTag}"
+          ImageConfiguration:
+            Port: "3000"
+            RuntimeEnvironmentVariables:
+              - { Name: NODE_ENV, Value: production }
+              - { Name: PORT, Value: "3000" }
+              - { Name: SHOPIFY_SHOP_DOMAIN, Value: !Ref ShopifyShopDomain }
+              - { Name: INVENTORY_SHOP_DOMAIN, Value: !Ref InventoryShopDomain }
+              - { Name: BESTSELLERS_TTL, Value: !Ref BestsellersTtl }
+              - { Name: WARMUP_ON_START, Value: !Ref WarmupOnStart }
+              - { Name: CORS_EXTRA_ORIGINS, Value: !Ref CorsExtraOrigins }
+              # El warm-up se hace contra el propio contenedor, no contra la URL publica
+              - { Name: APP_PUBLIC_URL, Value: "http://localhost:3000" }
+            RuntimeEnvironmentSecrets:
+              - { Name: SHOPIFY_ADMIN_TOKEN, Value: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/SHOPIFY_ADMIN_TOKEN" }
+              - { Name: SHOPIFY_API_SECRET, Value: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/SHOPIFY_API_SECRET" }
+              - { Name: INVENTORY_ADMIN_TOKEN, Value: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/INVENTORY_ADMIN_TOKEN" }
+              - { Name: SNAPSHOT_SECRET, Value: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/SNAPSHOT_SECRET" }
+              - { Name: UPSTASH_REDIS_REST_TOKEN, Value: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/UPSTASH_REDIS_REST_TOKEN" }
+              - { Name: UPSTASH_REDIS_REST_URL, Value: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/UPSTASH_REDIS_REST_URL" }
+      InstanceConfiguration:
+        Cpu: 0.25 vCPU
+        Memory: 0.5 GB
+        InstanceRoleArn: !GetAtt AppRunnerInstanceRole.Arn
+      HealthCheckConfiguration:
+        Protocol: HTTP
+        Path: /health
+        Interval: 10
+        Timeout: 5
+        HealthyThreshold: 1
+        UnhealthyThreshold: 5
+      Tags:
+        - { Key: Project, Value: silbon-bestsellers }
+
+  # ------------------------------------------------------- Snapshot en Fargate
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref AWS::StackName
+
+  TaskLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${AWS::StackName}-snapshot"
+      RetentionInDays: 30
+
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: secretos
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ssm:GetParameters, ssm:GetParameter]
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/*"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Snapshot de bestsellers; solo salida
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+
+  SnapshotTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${AWS::StackName}-snapshot"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ContainerDefinitions:
+        - Name: snapshot
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${EcrRepositoryName}:${ImageTag}"
+          Essential: true
+          Command: ["sh", "scripts/snapshot-task.sh"]
+          Environment:
+            - { Name: NODE_ENV, Value: production }
+            - { Name: PORT, Value: "3000" }
+            - { Name: SHOPIFY_SHOP_DOMAIN, Value: !Ref ShopifyShopDomain }
+            - { Name: INVENTORY_SHOP_DOMAIN, Value: !Ref InventoryShopDomain }
+            - { Name: BESTSELLERS_TTL, Value: !Ref BestsellersTtl }
+            - { Name: WARMUP_ON_START, Value: "0" }
+            - { Name: APP_PUBLIC_URL, Value: "http://localhost:3000" }
+          Secrets:
+            - { Name: SHOPIFY_ADMIN_TOKEN, ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/SHOPIFY_ADMIN_TOKEN" }
+            - { Name: SHOPIFY_API_SECRET, ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/SHOPIFY_API_SECRET" }
+            - { Name: INVENTORY_ADMIN_TOKEN, ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/INVENTORY_ADMIN_TOKEN" }
+            - { Name: SNAPSHOT_SECRET, ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/SNAPSHOT_SECRET" }
+            - { Name: UPSTASH_REDIS_REST_TOKEN, ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/UPSTASH_REDIS_REST_TOKEN" }
+            - { Name: UPSTASH_REDIS_REST_URL, ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPrefix}/UPSTASH_REDIS_REST_URL" }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref TaskLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: snapshot
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: run-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}-snapshot:*"
+                Condition:
+                  ArnLike:
+                    ecs:cluster: !GetAtt Cluster.Arn
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt TaskExecutionRole.Arn
+                Condition:
+                  StringLike:
+                    iam:PassedToService: ecs-tasks.amazonaws.com
+
+  SnapshotScheduleRule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "${AWS::StackName}-snapshot"
+      Description: Snapshot de bestsellers (antes, cron de Render)
+      ScheduleExpression: !Ref SnapshotSchedule
+      ScheduleExpressionTimezone: UTC
+      State: !Ref SnapshotScheduleState
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+        EcsParameters:
+          TaskDefinitionArn: !Ref SnapshotTask
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          TaskCount: 1
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              Subnets: !Ref SubnetIds
+              SecurityGroups: [!Ref TaskSecurityGroup]
+
+Outputs:
+  ServiceUrl:
+    Value: !Sub "https://${Service.ServiceUrl}"
+  ServiceArn:
+    Value: !GetAtt Service.ServiceArn
+  ClusterName:
+    Value: !Ref Cluster
+  TaskDefinitionArn:
+    Value: !Ref SnapshotTask
+  TaskSecurityGroupId:
+    Value: !Ref TaskSecurityGroup
