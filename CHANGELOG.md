@@ -1,107 +1,148 @@
-# @shopify/shopify-app-template-react-router
+# Cambios
 
-## 2025.10.10
+Formato: una entrada por versión o por fecha, lo más reciente arriba. Qué cambió para el usuario (no cada commit).
+Reconstruido a partir del historial de git el 2026-12-09. Debajo se conserva el historial de la plantilla de
+Shopify de la que parte el repositorio.
+
+## 2026-10
+
+- Migración de Render a AWS: la API pasa a App Runner (`bestsellers.silbon.es`), el recálculo a una tarea
+  programada de ECS Fargate y la imagen se construye con CodeBuild.
+- Una sola ventana de días por colección, elegible desde el editor del tema (se precalculan 7, 15 y 30 días).
+- «Más vendidos niño» ya no incluye prendas de niña.
+- El recálculo programado se lanza con Node (la imagen no tiene `curl`) y ya no se queda colgado horas: hace solo
+  el trabajo que se usa y tiene un límite de tiempo.
+- Las etiquetas a excluir (p. ej. precio especial) llegan por parámetro desde el tema en lugar de estar fijas.
+- Corregido: una colección configurada con 40 productos se servía de la lista de 19.
+
+## 2026-03
+
+- Las colecciones de más vendidos se sirven desde listas precalculadas (mucho más rápido).
+- Nuevo segmento niña; reglas más estrictas para teens y para separar hombre, mujer y niños.
+- Se excluyen de los más vendidos los productos de precio especial.
+- Consulta de stock en tiendas: aviso específico para El Corte Inglés y respuesta más compacta.
+
+## 2025-12
+
+- Los más vendidos cuentan solo pedidos del canal «Online Store» y descartan los cancelados; ventana de 7 días.
+- Segmento niños.
+- El cálculo pesado pasa a una tarea programada en lugar de hacerse en cada llamada.
+- Stock en tiendas: hasta 250 ubicaciones por consulta.
+
+## 2025-11
+
+- Primera versión en Render: API de más vendidos por segmento con caché, precarga al arrancar, límites de tiempo
+  por página y listas semanales precalculadas en Redis.
+- Nueva API de stock por tienda, con dirección completa y teléfono de cada tienda.
+
+---
+
+# Historial de la plantilla de Shopify (origen)
+
+## @shopify/shopify-app-template-react-router
+
+### 2025.10.10
 
 - [#95](https://github.com/Shopify/shopify-app-template-react-router/pull/95) Swap the product link for [admin intents](https://shopify.dev/docs/apps/build/admin/admin-intents).
 
-## 2025.10.02
+### 2025.10.02
 
 - [#81](https://github.com/Shopify/shopify-app-template-react-router/pull/81) Add shopify global to eslint for ui extensions
 
-## 2025.10.01
+### 2025.10.01
 
 - [#79](https://github.com/Shopify/shopify-app-template-react-router/pull/78) Update API version to 2025-10.
 - [#77](https://github.com/Shopify/shopify-app-template-react-router/pull/77) Update `@shopify/shopify-app-react-router` to V1.
 - [#73](https://github.com/Shopify/shopify-app-template-react-router/pull/73/files) Rename @shopify/app-bridge-ui-types to @shopify/polaris-types
 
-## 2025.08.30
+### 2025.08.30
 
 - [#70](https://github.com/Shopify/shopify-app-template-react-router/pull/70/files) Upgrade `@shopify/app-bridge-ui-types` from 0.2.1 to 0.3.1.
 
-## 2025.08.17
+### 2025.08.17
 
 - [#58](https://github.com/Shopify/shopify-app-template-react-router/pull/58) Update Shopify & React Router dependencies.  Use Shopify React Router in graphqlrc, not shopify-api
 - [#57](https://github.com/Shopify/shopify-app-template-react-router/pull/57) Update Webhook API version in `shopify.app.toml` to `2025-07`
 - [#56](https://github.com/Shopify/shopify-app-template-react-router/pull/56) Remove local CLI from package.json in favor of global CLI installation
 - [#53](https://github.com/Shopify/shopify-app-template-react-router/pull/53) Add the Shopify Dev MCP to the template
 
-## 2025.08.16
+### 2025.08.16
 
 - [#52](https://github.com/Shopify/shopify-app-template-react-router/pull/52) Use `ApiVersion.July25` rather than `LATEST_API_VERSION` in `.graphqlrc`.
 
-## 2025.07.24
+### 2025.07.24
 
 - [14](https://github.com/Shopify/shopify-app-template-react-router/pull/14/files) Add [App Bridge web components](https://shopify.dev/docs/api/app-home/app-bridge-web-components) to the template.
 
-## July 2025
+### July 2025
 
 Forked the [shopify-app-template repo](https://github.com/Shopify/shopify-app-template-remix)
 
-# @shopify/shopify-app-template-remix
+## @shopify/shopify-app-template-remix
 
-## 2025.03.18
+### 2025.03.18
 
 -[#998](https://github.com/Shopify/shopify-app-template-remix/pull/998) Update to Vite 6
 
-## 2025.03.01
+### 2025.03.01
 
 - [#982](https://github.com/Shopify/shopify-app-template-remix/pull/982) Add Shopify Dev Assistant extension to the VSCode extension recommendations
 
-## 2025.01.31
+### 2025.01.31
 
 - [#952](https://github.com/Shopify/shopify-app-template-remix/pull/952) Update to Shopify App API v2025-01
 
-## 2025.01.23
+### 2025.01.23
 
 - [#923](https://github.com/Shopify/shopify-app-template-remix/pull/923) Update `@shopify/shopify-app-session-storage-prisma` to v6.0.0
 
-## 2025.01.8
+### 2025.01.8
 
 - [#923](https://github.com/Shopify/shopify-app-template-remix/pull/923) Enable GraphQL autocomplete for Javascript
 
-## 2024.12.19
+### 2024.12.19
 
 - [#904](https://github.com/Shopify/shopify-app-template-remix/pull/904) bump `@shopify/app-bridge-react` to latest
 -
-## 2024.12.18
+### 2024.12.18
 
 - [875](https://github.com/Shopify/shopify-app-template-remix/pull/875) Add Scopes Update Webhook
-## 2024.12.05
+### 2024.12.05
 
 - [#910](https://github.com/Shopify/shopify-app-template-remix/pull/910) Install `openssl` in Docker image to fix Prisma (see [#25817](https://github.com/prisma/prisma/issues/25817#issuecomment-2538544254))
 - [#907](https://github.com/Shopify/shopify-app-template-remix/pull/907) Move `@remix-run/fs-routes` to `dependencies` to fix Docker image build
 - [#899](https://github.com/Shopify/shopify-app-template-remix/pull/899) Disable v3_singleFetch flag
 - [#898](https://github.com/Shopify/shopify-app-template-remix/pull/898) Enable the `removeRest` future flag so new apps aren't tempted to use the REST Admin API.
 
-## 2024.12.04
+### 2024.12.04
 
 - [#891](https://github.com/Shopify/shopify-app-template-remix/pull/891) Enable remix future flags.
 
-## 2024.11.26
+### 2024.11.26
 
 - [888](https://github.com/Shopify/shopify-app-template-remix/pull/888) Update restResources version to 2024-10
 
-## 2024.11.06
+### 2024.11.06
 
 - [881](https://github.com/Shopify/shopify-app-template-remix/pull/881) Update to the productCreate mutation to use the new ProductCreateInput type
 
-## 2024.10.29
+### 2024.10.29
 
 - [876](https://github.com/Shopify/shopify-app-template-remix/pull/876) Update shopify-app-remix to v3.4.0 and shopify-app-session-storage-prisma to v5.1.5
 
-## 2024.10.02
+### 2024.10.02
 
 - [863](https://github.com/Shopify/shopify-app-template-remix/pull/863) Update to Shopify App API v2024-10 and shopify-app-remix v3.3.2
 
-## 2024.09.18
+### 2024.09.18
 
 - [850](https://github.com/Shopify/shopify-app-template-remix/pull/850) Removed "~" import alias
 
-## 2024.09.17
+### 2024.09.17
 
 - [842](https://github.com/Shopify/shopify-app-template-remix/pull/842) Move webhook processing to individual routes
 
-## 2024.08.19
+### 2024.08.19
 
 Replaced deprecated `productVariantUpdate` with `productVariantsBulkUpdate`
 
