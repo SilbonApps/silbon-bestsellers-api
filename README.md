@@ -1,225 +1,82 @@
-# Shopify App Template - React Router
+# API de más vendidos y stock en tiendas (silbon-bestsellers-api)
 
-This is a template for building a [Shopify app](https://shopify.dev/docs/apps/getting-started) using [React Router](https://reactrouter.com/).  It was forked from the [Shopify Remix app template](https://github.com/Shopify/shopify-app-template-remix) and converted to React Router.
+> Calcula los «Más vendidos» de la tienda online y dice en qué tiendas físicas hay stock de una talla.
+> Estado: **producción** · Criticidad: **media** · Responsable: Sistemas · Aplicaciones.
+> Ficha completa: [`catalogo.yaml`](catalogo.yaml).
 
-Rather than cloning this repo, follow the [Quick Start steps](https://github.com/Shopify/shopify-app-template-react-router#quick-start).
+## Para qué sirve
 
-Visit the [`shopify.dev` documentation](https://shopify.dev/docs/api/shopify-app-react-router) for more details on the React Router app package.
+La tienda online de Silbon (Shopify) tiene colecciones de «Más vendidos» para hombre, mujer, teens, niño y niña.
+Shopify no las calcula solo, así que este servicio repasa los pedidos online pagados de los últimos días (7, 15
+o 30, a elegir en el editor del tema) y devuelve los productos más vendidos de cada segmento. Para que la web no
+espere, dos veces por semana precalcula esas listas y las guarda en una caché.
 
-## Upgrading from Remix
+Además, responde a «¿en qué tienda está esta talla?»: dado un SKU o una variante, devuelve las tiendas físicas
+con stock (dirección y teléfono), con filtro por provincia. Lo usan la ficha de producto de la web y el chat de
+atención al cliente (repositorio `silbon-customer-tracking`).
 
-If you have an existing Remix app that you want to upgrade to React Router, please follow the [upgrade guide](https://github.com/Shopify/shopify-app-template-react-router/wiki/Upgrading-from-Remix).  Otherwise, please follow the quick start guide below.
+Si dejara de funcionar, la tienda seguiría vendiendo, pero las colecciones de «Más vendidos» se quedarían sin
+productos o tardarían mucho en cargar, y la consulta de stock en tiendas fallaría.
 
-## Quick start
+## Funcionalidades principales
 
-### Prerequisites
+- **`GET /api/bestsellers`**: lista de *handles* de producto más vendidos por segmento (`man`, `woman`, `teens`,
+  `kids`, `girl`), ventana de días, canal (`online`) y etiquetas a excluir; responde desde la lista precalculada
+  o, si no existe, calcula en vivo y lo guarda en caché.
+- **`GET /api/store-availability`**: tiendas con stock disponible de un SKU o variante, con dirección, teléfono y
+  filtro por provincia; incluye un aviso específico para El Corte Inglés.
+- **`GET /snapshot`** (protegido con secreto): recalcula y guarda las listas para todas las combinaciones de
+  segmento, ventana (7, 15, 30 días) y tamaño (19, 40, 60, 100).
+- **`GET /health`**: comprobación de estado.
+- Reglas de segmentación por etiquetas y tipo de producto (p. ej. niño no incluye niña; teens exige su etiqueta;
+  se excluyen los pedidos cancelados y los productos con las etiquetas indicadas, p. ej. de precio especial).
 
-Before you begin, you'll need the following:
+El repositorio parte de la plantilla oficial de apps de Shopify (React Router). La parte de «app» de la plantilla
+(panel incrustado en el admin, inicio de sesión OAuth y webhooks) sigue siendo la de ejemplo y en AWS no se
+activa; lo que se usa es la API anterior.
 
-1. **Node.js**: [Download and install](https://nodejs.org/en/download/) it if you haven't already.
-2. **Shopify Partner Account**: [Create an account](https://partners.shopify.com/signup) if you don't have one.
-3. **Test Store**: Set up either a [development store](https://help.shopify.com/en/partners/dashboard/development-stores#create-a-development-store) or a [Shopify Plus sandbox store](https://help.shopify.com/en/partners/dashboard/managing-stores/plus-sandbox-store) for testing your app.
-4. **Shopify CLI**: [Download and install](https://shopify.dev/docs/apps/tools/cli/getting-started) it if you haven't already.
-```shell
-npm install -g @shopify/cli@latest
+## Cómo está hecha (resumen)
+
+| | |
+|---|---|
+| Tecnología | Node.js 20 (imagen `node:20-alpine`), React Router 7 (servidor), TypeScript; Prisma con SQLite solo para la parte de app de la plantilla |
+| Dónde corre | AWS App Runner en eu-central-1 (API, 1-2 instancias) y ECS Fargate (recálculo programado); imagen en Amazon ECR construida con CodeBuild |
+| Datos | Lee pedidos, inventario y ubicaciones de Shopify; guarda las listas en Upstash Redis |
+| Acceso | Consultas públicas (CORS limitado a los dominios de la tienda); recálculo con secreto |
+| URL | producción: <https://bestsellers.silbon.es> · pruebas: no hay |
+
+Detalle: [arquitectura](docs/ARQUITECTURA.md) · [operación](docs/OPERACION.md) · [datos](docs/DATOS.md) ·
+[seguridad](docs/SEGURIDAD.md) · [decisiones](docs/decisiones/) · [cambios](CHANGELOG.md).
+
+## Arrancarla en local
+
+Requisitos: Node.js 20.19+ o 22.12+ y un `.env` (fuera de git) con las variables de
+[`docs/OPERACION.md`](docs/OPERACION.md#configuración); los valores reales están en AWS Parameter Store.
+
+```bash
+npm ci
+npm run setup          # prisma generate + migraciones (SQLite local, solo para la parte de app)
+npm run build && npm run start    # servidor en http://localhost:3000
+npm run snapshot       # lanza el recálculo contra APP_PUBLIC_URL (necesita SNAPSHOT_SECRET)
+npm run typecheck && npm run lint
 ```
 
-### Setup
-
-```shell
-shopify app init --template=https://github.com/Shopify/shopify-app-template-react-router
-```
-
-### Local Development
-
-```shell
-shopify app dev
-```
-
-Press P to open the URL to your app. Once you click install, you can start development.
-
-Local development is powered by [the Shopify CLI](https://shopify.dev/docs/apps/tools/cli). It logs into your partners account, connects to an app, provides environment variables, updates remote config, creates a tunnel and provides commands to generate extensions.
-
-### Authenticating and querying data
-
-To authenticate and query data you can use the `shopify` const that is exported from `/app/shopify.server.js`:
-
-```js
-export async function loader({ request }) {
-  const { admin } = await shopify.authenticate.admin(request);
-
-  const response = await admin.graphql(`
-    {
-      products(first: 25) {
-        nodes {
-          title
-          description
-        }
-      }
-    }`);
-
-  const {
-    data: {
-      products: { nodes },
-    },
-  } = await response.json();
-
-  return nodes;
-}
-```
-
-This template comes pre-configured with examples of:
-
-1. Setting up your Shopify app in [/app/shopify.server.ts](https://github.com/Shopify/shopify-app-template-react-router/blob/main/app/shopify.server.ts)
-2. Querying data using Graphql. Please see: [/app/routes/app.\_index.tsx](https://github.com/Shopify/shopify-app-template-react-router/blob/main/app/routes/app._index.tsx).
-3. Responding to webhooks. Please see [/app/routes/webhooks.tsx](https://github.com/Shopify/shopify-app-template-react-router/blob/main/app/routes/webhooks.app.uninstalled.tsx).
-
-Please read the [documentation for @shopify/shopify-app-react-router](https://shopify.dev/docs/api/shopify-app-react-router) to see what other API's are available.
-
-## Shopify Dev MCP
-
-This template is configured with the Shopify Dev MCP. This instructs [Cursor](https://cursor.com/), [GitHub Copilot](https://github.com/features/copilot) and [Claude Code](https://claude.com/product/claude-code) and [Google Gemini CLI](https://github.com/google-gemini/gemini-cli) to use the Shopify Dev MCP.  
-
-For more information on the Shopify Dev MCP please read [the  documentation](https://shopify.dev/docs/apps/build/devmcp).
-
-## Deployment
-
-### Application Storage
-
-This template uses [Prisma](https://www.prisma.io/) to store session data, by default using an [SQLite](https://www.sqlite.org/index.html) database.
-The database is defined as a Prisma schema in `prisma/schema.prisma`.
-
-This use of SQLite works in production if your app runs as a single instance.
-The database that works best for you depends on the data your app needs and how it is queried.
-Here’s a short list of databases providers that provide a free tier to get started:
-
-| Database   | Type             | Hosters                                                                                                                                                                                                                               |
-| ---------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MySQL      | SQL              | [Digital Ocean](https://www.digitalocean.com/products/managed-databases-mysql), [Planet Scale](https://planetscale.com/), [Amazon Aurora](https://aws.amazon.com/rds/aurora/), [Google Cloud SQL](https://cloud.google.com/sql/docs/mysql) |
-| PostgreSQL | SQL              | [Digital Ocean](https://www.digitalocean.com/products/managed-databases-postgresql), [Amazon Aurora](https://aws.amazon.com/rds/aurora/), [Google Cloud SQL](https://cloud.google.com/sql/docs/postgres)                                   |
-| Redis      | Key-value        | [Digital Ocean](https://www.digitalocean.com/products/managed-databases-redis), [Amazon MemoryDB](https://aws.amazon.com/memorydb/)                                                                                                        |
-| MongoDB    | NoSQL / Document | [Digital Ocean](https://www.digitalocean.com/products/managed-databases-mongodb), [MongoDB Atlas](https://www.mongodb.com/atlas/database)                                                                                                  |
-
-To use one of these, you can use a different [datasource provider](https://www.prisma.io/docs/reference/api-reference/prisma-schema-reference#datasource) in your `schema.prisma` file, or a different [SessionStorage adapter package](https://github.com/Shopify/shopify-api-js/blob/main/packages/shopify-api/docs/guides/session-storage.md).
-
-### Build
-
-Build the app by running the command below with the package manager of your choice:
-
-Using yarn:
-
-```shell
-yarn build
-```
-
-Using npm:
-
-```shell
-npm run build
-```
-
-Using pnpm:
-
-```shell
-pnpm run build
-```
-
-## Hosting
-
-When you're ready to set up your app in production, you can follow [our deployment documentation](https://shopify.dev/docs/apps/deployment/web) to host your app on a cloud provider like [Heroku](https://www.heroku.com/) or [Fly.io](https://fly.io/).
-
-When you reach the step for [setting up environment variables](https://shopify.dev/docs/apps/deployment/web#set-env-vars), you also need to set the variable `NODE_ENV=production`.
-
-
-## Gotchas / Troubleshooting
-
-### Database tables don't exist
-
-If you get an error like:
-
-```
-The table `main.Session` does not exist in the current database.
-```
-
-Create the database for Prisma. Run the `setup` script in `package.json` using `npm`, `yarn` or `pnpm`.
-
-### Navigating/redirecting breaks an embedded app
-
-Embedded apps must maintain the user session, which can be tricky inside an iFrame. To avoid issues:
-
-1. Use `Link` from `react-router` or `@shopify/polaris`. Do not use `<a>`.
-2. Use `redirect` returned from `authenticate.admin`. Do not use `redirect` from `react-router`
-3. Use `useSubmit` from `react-router`.
-
-This only applies if your app is embedded, which it will be by default.
-
-### Webhooks: shop-specific webhook subscriptions aren't updated
-
-If you are registering webhooks in the `afterAuth` hook, using `shopify.registerWebhooks`, you may find that your subscriptions aren't being updated.  
-
-Instead of using the `afterAuth` hook declare app-specific webhooks in the `shopify.app.toml` file.  This approach is easier since Shopify will automatically sync changes every time you run `deploy` (e.g: `npm run deploy`).  Please read these guides to understand more:
-
-1. [app-specific vs shop-specific webhooks](https://shopify.dev/docs/apps/build/webhooks/subscribe#app-specific-subscriptions)
-2. [Create a subscription tutorial](https://shopify.dev/docs/apps/build/webhooks/subscribe/get-started?deliveryMethod=https)
-
-If you do need shop-specific webhooks, keep in mind that the package calls `afterAuth` in 2 scenarios:
-
-- After installing the app
-- When an access token expires
-
-During normal development, the app won't need to re-authenticate most of the time, so shop-specific subscriptions aren't updated. To force your app to update the subscriptions, uninstall and reinstall the app. Revisiting the app will call the `afterAuth` hook.
-
-### Webhooks: Admin created webhook failing HMAC validation
-
-Webhooks subscriptions created in the [Shopify admin](https://help.shopify.com/en/manual/orders/notifications/webhooks) will fail HMAC validation. This is because the webhook payload is not signed with your app's secret key.  
-
-The recommended solution is to use [app-specific webhooks](https://shopify.dev/docs/apps/build/webhooks/subscribe#app-specific-subscriptions) defined in your toml file instead.  Test your webhooks by triggering events manually in the Shopify admin(e.g. Updating the product title to trigger a `PRODUCTS_UPDATE`).
-
-### Webhooks: Admin object undefined on webhook events triggered by the CLI
-
-When you trigger a webhook event using the Shopify CLI, the `admin` object will be `undefined`. This is because the CLI triggers an event with a valid, but non-existent, shop. The `admin` object is only available when the webhook is triggered by a shop that has installed the app.  This is expected.
-
-Webhooks triggered by the CLI are intended for initial experimentation testing of your webhook configuration. For more information on how to test your webhooks, see the [Shopify CLI documentation](https://shopify.dev/docs/apps/tools/cli/commands#webhook-trigger).
-
-### Incorrect GraphQL Hints
-
-By default the [graphql.vscode-graphql](https://marketplace.visualstudio.com/items?itemName=GraphQL.vscode-graphql) extension for will assume that GraphQL queries or mutations are for the [Shopify Admin API](https://shopify.dev/docs/api/admin). This is a sensible default, but it may not be true if:
-
-1. You use another Shopify API such as the storefront API.
-2. You use a third party GraphQL API.
-
-If so, please update [.graphqlrc.ts](https://github.com/Shopify/shopify-app-template-react-router/blob/main/.graphqlrc.ts).
-
-### Using Defer & await for streaming responses
-
-By default the CLI uses a cloudflare tunnel. Unfortunately  cloudflare tunnels wait for the Response stream to finish, then sends one chunk.  This will not affect production.
-
-To test [streaming using await](https://reactrouter.com/api/components/Await#await) during local development we recommend [localhost based development](https://shopify.dev/docs/apps/build/cli-for-apps/networking-options#localhost-based-development).
-
-### "nbf" claim timestamp check failed
-
-This is because a JWT token is expired.  If you  are consistently getting this error, it could be that the clock on your machine is not in sync with the server.  To fix this ensure you have enabled "Set time and date automatically" in the "Date and Time" settings on your computer.
-
-### Using MongoDB and Prisma
-
-If you choose to use MongoDB with Prisma, there are some gotchas in Prisma's MongoDB support to be aware of. Please see the [Prisma SessionStorage README](https://www.npmjs.com/package/@shopify/shopify-app-session-storage-prisma#mongodb).
-
-## Resources
-
-React Router:
-
-- [React Router docs](https://reactrouter.com/home)
-
-Shopify:
-
-- [Intro to Shopify apps](https://shopify.dev/docs/apps/getting-started)
-- [Shopify App React Router docs](https://shopify.dev/docs/api/shopify-app-react-router)
-- [Shopify CLI](https://shopify.dev/docs/apps/tools/cli)
-- [Shopify App Bridge](https://shopify.dev/docs/api/app-bridge-library).
-- [Polaris Web Components](https://shopify.dev/docs/api/app-home/polaris-web-components).
-- [App extensions](https://shopify.dev/docs/apps/app-extensions/list)
-- [Shopify Functions](https://shopify.dev/docs/api/functions)
-
-Internationalization:
-
-- [Internationalizing your app](https://shopify.dev/docs/apps/best-practices/internationalization/getting-started)
+Con el Shopify CLI (`npm run dev`) se puede levantar además la parte de app de la plantilla contra una tienda de
+desarrollo; no hace falta para la API.
+
+## Estructura del repositorio
+
+- `app/routes/` — rutas: `api.bestsellers.ts`, `api.store-availability.ts`, `snapshot.ts`, `health.ts`; el resto
+  (`app.*`, `auth.*`, `webhooks.*`, `_index`) son de la plantilla de Shopify. `api.bestsellers-snapshot.ts` es un
+  borrador sin terminar.
+- `app/shopify.server.js` — configuración de la app de Shopify (se inicializa solo si hay credenciales de app) y
+  precarga de caché al arrancar.
+- `scripts/` — `run-snapshot.mjs` (lanza `/snapshot`) y `snapshot-task.sh` (lo que ejecuta la tarea de Fargate).
+- `aws/` — infraestructura en AWS (CloudFormation): `template.yaml` (App Runner, Fargate, programación) y
+  `template-build.yaml` (CodeBuild y bucket de código).
+- `Dockerfile` — imagen única para la API y la tarea programada.
+- `prisma/` — esquema de sesiones de la plantilla (SQLite).
+- `bestsellers`, `bestsellers6` — volcados del código en un solo fichero (Repomix) para consultas con IA; no se usan.
+- `.mcp.json`, `.cursor/`, `.gemini/`, `.graphqlrc.js` — ayudas de desarrollo de la plantilla.
+- `docs/` — documentación; el README original de la plantilla de Shopify está en
+  [`docs/plantilla-shopify.md`](docs/plantilla-shopify.md).

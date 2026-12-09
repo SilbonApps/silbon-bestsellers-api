@@ -1,0 +1,43 @@
+# Ficha de la aplicación (plantilla de SilbonApps/documentacion-it). Sin secretos ni identificadores.
+version_ficha: 1
+nombre: silbon-bestsellers-api
+nombre_visible: API de más vendidos y stock en tiendas (bestsellers)
+descripcion: >-
+  Servicio que alimenta dos cosas de la tienda online: las colecciones de «Más vendidos» (por hombre, mujer,
+  teens, niño y niña, calculadas con los pedidos online de los últimos días) y la consulta «¿En qué tienda
+  está esta talla?» de la ficha de producto, que también usa el chat de atención al cliente.
+estado: produccion
+criticidad: media
+responsable: Sistemas · Aplicaciones
+area_usuaria: [E-commerce, Atención al cliente]
+usuarios_aprox: "visitantes de la tienda online (sin usuarios internos)"
+plataforma: AWS App Runner (eu-central-1) + tarea programada en ECS Fargate; antes, Render
+entornos:
+  produccion: https://bestsellers.silbon.es
+  pruebas: ""
+repositorios_relacionados: [silbon-redesign, silbon-customer-tracking]
+integraciones:
+  - sistema: Shopify (tienda online)
+    sentido: lectura
+    via: Admin API GraphQL y REST con tokens de app personalizada (pedidos pagados para los más vendidos; inventario y ubicaciones para el stock por tienda)
+  - sistema: Upstash Redis
+    sentido: ambos
+    via: API REST de Upstash (caché y listas precalculadas de más vendidos)
+  - sistema: Tema de la tienda (silbonshop.com)
+    sentido: lectura
+    via: el tema llama a /api/bestsellers y /api/store-availability desde el navegador (CORS restringido a los dominios de la tienda)
+  - sistema: Chat de atención al cliente (silbon-customer-tracking)
+    sentido: lectura
+    via: /api/store-availability para responder en qué tiendas hay una talla
+datos:
+  personales: false
+  tipos: []
+  ubicacion: "AWS eu-central-1 (contenedor sin datos persistentes) y Upstash Redis (región pendiente de confirmar)"
+  retencion: "caché de más vendidos: horas a días (se recalcula); logs de la tarea programada 30 días"
+autenticacion: ninguna para las consultas públicas; secreto propio para lanzar el recálculo (/snapshot)
+secretos_en: [AWS Systems Manager Parameter Store (/silbon/bestsellers)]
+proveedores_externos: [Amazon Web Services, Upstash, Shopify, Render (alojamiento anterior)]
+coste_mensual_aprox_eur: "pendiente de confirmar"
+desarrollado_por: interno
+licencia: propietaria
+ultima_revision: 2026-12-09
